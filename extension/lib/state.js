@@ -2,7 +2,7 @@
 // no request contents are kept.
 import { domainOf, isTracking, lookup } from './companies.js';
 
-export const newState = (site, at) => ({ site, own: ownCompany(site), startedAt: at, pages: [at], complete: true, companies: {}, sent: [], presses: [], typed: false, bannerAt: null, choices: [], policyLinks: [], policy: null });
+export const newState = (site, at) => ({ site, own: ownCompany(site), startedAt: at, pages: [at], complete: true, companies: {}, sent: [], presses: [], typed: false, bannerAt: null, choices: [], policyLinks: [], policy: null, contacts: [], baseline: null });
 function ownCompany(site) { const x = lookup(site); return x.cat === 'unknown' ? null : x.company; }
 
 // Returns the company if the request goes to somebody other than the site itself.

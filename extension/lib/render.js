@@ -2,7 +2,7 @@
 import { CATEGORIES, isTracking } from './companies.js';
 import { catsOf, findings, headline, LIMITS } from './findings.js';
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const COLOR = { red: '#b3261e', orange: '#b26a00', grey: '#6b7570' };
 const LEVEL = { red: 'Problem', yellow: 'Check', green: 'Good', grey: 'Note' };
 

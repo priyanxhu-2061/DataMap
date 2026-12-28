@@ -9,6 +9,7 @@ let state, shown = '';
 
 function show() {
   $('nav').hidden = !state;
+  $('always').hidden = Boolean(state);
   $('site').textContent = state?.site ?? '';
   const html = state ? body(state) : '<p>Open a website, or reload this page, to see its map. DataMap cannot look at browser pages.</p>';
   if (html === shown) return;
@@ -21,6 +22,8 @@ const refresh = async () => { state = await ask('get'); show(); };
 $('policy').onclick = async (e) => { e.target.disabled = true; e.target.textContent = 'Reading the policy…'; await ask('policy'); e.target.disabled = false; e.target.textContent = 'Compare with privacy policy'; refresh(); };
 $('reload').onclick = () => chrome.tabs.reload(tabId);
 $('reset').onclick = async () => { await ask('reset'); refresh(); };
+$('history').onclick = () => chrome.tabs.create({ url: 'history.html' });
+$('request').onclick = () => chrome.tabs.create({ url: `request.html?site=${encodeURIComponent(state.site)}&tab=${tabId}` });
 $('save').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([report(state, Date.now())], { type: 'text/html' }));

@@ -8,6 +8,10 @@ A browser extension that shows which companies a website shares your data with, 
 - **Reject test:** click "Reject all", reload, and see whether tracking really stops.
 - **Privacy policy:** which of the tracking companies are not named in it.
 - **Report:** a page you can save and share. It holds no typed details and no page addresses.
+- **History:** which sites sent your details, and to whom. It is off until you switch it on.
+- **Changes:** new tracking companies since your earlier visits, and what is new in a privacy policy since you last compared it. Needs the history.
+- **Compare:** two sites from your history, side by side.
+- **Deletion request:** finds the privacy contact and writes "please delete my data" for you. You check it and send it yourself.
 
 ## Install
 
@@ -30,7 +34,9 @@ To test the "Reject" button, click it on the site and then press "Reload page" i
 - It asks for access to all websites, because it has to see what a page sends.
 - To recognise your details in a request, it keeps what you type in e-mail, phone and longer text fields in memory. This is never written to disk, and it goes when you leave the site or close the tab.
 - It does not read passwords, card numbers or one-time codes. It recognises these fields by their type and name, so a badly labelled field can slip through.
-- It makes a request of its own only when you press "Compare with privacy policy". It then opens that policy, without your cookies.
+- The history is a list of websites you visited, so it is off by default. It holds the names of sites and companies, their privacy contact, dates and the kind of detail ("e-mail"), and short codes made from sentences of privacy policies. It does not hold what you typed or which pages you opened. It stays in your browser, skips private windows, and can be deleted at any time.
+- What you fill in for a deletion request is not stored or sent by DataMap.
+- It makes a request of its own only when you press "Compare with privacy policy" or "Ask to delete my data". It then opens that policy, without your cookies.
 
 ## What it cannot see
 
@@ -40,6 +46,8 @@ To test the "Reject" button, click it on the site and then press "Reload page" i
 - Tracking that is hidden behind the site's own address.
 - Requests from a site's background scripts (service workers).
 - Cookie questions that are built or worded in an unusual way. It knows the words for "accept" and "reject" in several languages, but not all.
+
+Changes and comparisons cover only the pages you opened. DataMap never checks a site in the background. A deletion request is only a request: a company may be allowed to refuse, and DataMap cannot check whether it deleted anything.
 
 Finding nothing does not mean that a site is safe. A company that is missing from the privacy policy is a reason to look closer, not proof of a broken rule.
 

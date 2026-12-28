@@ -83,7 +83,7 @@
   if (!top) return;
   let box;
   chrome.runtime.onMessage.addListener((m, _, reply) => {
-    if (m.type === 'policyText') { reply(POLICY.test(`${location.pathname} ${document.title}`) ? document.body.innerText.slice(0, 1e6) : null); return; }
+    if (m.type === 'policyText') { reply(POLICY.test(`${location.pathname} ${document.title}`) ? `${document.body.innerText.slice(0, 1e6)}\n${[...document.querySelectorAll('a[href^="mailto:"]')].map((a) => a.href.slice(7).split('?')[0]).join('\n')}` : null); return; }
     if (m.type !== 'warn') return;
     if (!box?.host.isConnected) {
       const host = document.createElement('div');

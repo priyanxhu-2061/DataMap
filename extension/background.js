@@ -1,30 +1,48 @@
 import { domainOf } from './lib/companies.js';
-import { describe } from './lib/findings.js';
+import { describe, freshTrackers } from './lib/findings.js';
+import { baselineOf, merge, trim } from './lib/history.js';
+import { contactsIn } from './lib/letter.js';
 import { findIn, needlesFor, textsOf } from './lib/needles.js';
-import { comparePolicy, enough, textOf } from './lib/policy.js';
+import { changesSince, comparePolicy, enough, sentences, textOf } from './lib/policy.js';
 import { addRequest, addSent, newState, otherCompany, pressedBetween } from './lib/state.js';
 
-// Everything lives in memory (storage.session is never written to disk) and goes when the tab closes.
+// This lives in memory (storage.session is never written to disk) and goes when the tab closes.
 const tabs = new Map(); // tabId -> { state, typed: [{ kind, value, at, needles }] }
 const recent = new Map(); // tabId -> last requests to other companies, for a few seconds
-const ready = chrome.storage.session.get(null).then((all) => { for (const [k, v] of Object.entries(all)) if (k.startsWith('tab')) tabs.set(Number(k.slice(3)), v); });
+// Written to disk only when you switch the history on.
+let history = { on: false, sites: {} };
+const ready = Promise.all([chrome.storage.session.get(null), chrome.storage.local.get('history')]).then(([all, local]) => {
+  history = local.history ?? history;
+  for (const [k, v] of Object.entries(all)) if (k.startsWith('tab')) tabs.set(Number(k.slice(3)), v); });
 
 const timers = new Map();
 function save(id) {
   if (timers.has(id)) return;
-  timers.set(id, setTimeout(() => { timers.delete(id); const t = tabs.get(id); if (t) chrome.storage.session.set({ [`tab${id}`]: t }).catch(() => {}); }, 300));
+  timers.set(id, setTimeout(() => { timers.delete(id); const t = tabs.get(id); if (t) { chrome.storage.session.set({ [`tab${id}`]: t }).catch(() => {}); remember(id, t); } }, 300));
 }
+const store = () => chrome.storage.local.set({ history });
+async function remember(id, t) {
+  if (!history.on || t.skip) return;
+  // Private windows are never remembered.
+  t.private ??= (await chrome.tabs.get(id).catch(() => null))?.incognito ?? true;
+  if (t.private || !history.on || t.skip) return;
+  history.sites[t.state.site] = merge(history.sites[t.state.site], t.state, Date.now());
+  history.sites = trim(history.sites);
+  store();
+}
+// Deleted sites stay deleted while they are open in a tab.
+const forget = (site) => { for (const [id, t] of tabs) if (!site || t.state.site === site) { t.skip = true; t.state.baseline = null; save(id); } };
 function badge(id) {
   const s = tabs.get(id)?.state, n = s ? Object.keys(s.companies).length : 0;
   chrome.action.setBadgeText({ tabId: id, text: n ? String(n) : '' }).catch(() => {});
-  chrome.action.setBadgeBackgroundColor({ tabId: id, color: s?.sent.length ? '#b3261e' : '#4c5a54' }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ tabId: id, color: s?.sent.length ? '#b3261e' : s && freshTrackers(s).length ? '#8a5200' : '#4c5a54' }).catch(() => {});
 }
 
 // complete: DataMap saw the page load from its first request on.
 function visit(id, url, at, complete) {
   if (!/^https?:/.test(url)) return;
   const site = domainOf(new URL(url).hostname), t = tabs.get(id);
-  if (t?.state.site === site) { t.state.pages = [...t.state.pages, at].slice(-50); t.state.complete ||= complete; } else { tabs.set(id, { state: { ...newState(site, at), complete }, typed: [] }); recent.delete(id); }
+  if (t?.state.site === site) { t.state.pages = [...t.state.pages, at].slice(-50); t.state.complete ||= complete; if (t.skip === 'until next page') t.skip = false; } else { tabs.set(id, { state: { ...newState(site, at), complete, baseline: history.on ? baselineOf(history.sites[site]) : null }, typed: [] }); recent.delete(id); }
   save(id);
 }
 
@@ -82,15 +100,25 @@ chrome.tabs.onRemoved.addListener((id) => ready.then(() => { tabs.delete(id); re
 async function policy(id) {
   const t = tabs.get(id), links = t.state.policyLinks;
   const texts = [];
+  let raw = '';
   const page = await chrome.tabs.sendMessage(id, { type: 'policyText' }, { frameId: 0 }).catch(() => null);
-  if (page) texts.push(page);
+  if (page) texts.push(page), raw = page;
   else for (const url of links) try {
     const r = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(15000) });
-    if (r.ok && /html|text\/plain/.test(r.headers.get('content-type') || '')) texts.push(textOf((await r.text()).slice(0, 5e6)));
+    if (r.ok && /html|text\/plain/.test(r.headers.get('content-type') || '')) { const html = (await r.text()).slice(0, 5e6); raw += html.replaceAll('&#64;', '@'); texts.push(textOf(html)); }
   } catch { /* the message below covers it */ }
   const text = texts.join('\n');
   t.state.policy = enough(text) ? { named: comparePolicy(text, Object.keys(t.state.companies)) }
     : { error: links.length || page ? 'DataMap could not read enough of its text. Open the privacy policy in this tab, then compare again.' : 'DataMap found no link to a privacy policy on this page. Open it in this tab, then compare again.' };
+  t.state.contacts = contactsIn(raw, t.state.site);
+  if (t.state.policy.named && history.on && !t.skip) {
+    const now = sentences(text), old = history.sites[t.state.site]?.policy, source = page ? 'page' : 'link';
+    // A page and a download split into sentences differently, so only the same kind is compared.
+    if (old?.source === source) t.state.policy.changed = { since: old.at, ...changesSince(old.codes, now) };
+    await remember(id, t);
+    const r = history.sites[t.state.site];
+    if (r) { r.policy = { source, at: Date.now(), codes: [...now.keys()] }; store(); }
+  }
   save(id);
 }
 
@@ -100,6 +128,23 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     await ready;
     const id = sender.tab && !sender.url?.startsWith(chrome.runtime.getURL('')) ? sender.tab.id : m.tabId;
     if (m.type === 'hello') { if (tabs.get(id)?.state.site !== domainOf(new URL(m.url).hostname)) visit(id, m.url, m.at, false); return; }
+    if (!sender.tab || sender.url?.startsWith(chrome.runtime.getURL(''))) {
+      if (m.type === 'history') return history;
+      if (m.type === 'historyOn') {
+        history.on = m.on === true;
+        // Sites that are already open count only once you load a page there again.
+        if (history.on) for (const [k, x] of tabs) { x.skip = 'until next page'; save(k); }
+        await store();
+        return history;
+      }
+      if (m.type === 'forget') { forget(m.site); if (m.site) delete history.sites[m.site]; else history.sites = {}; await store(); return history; }
+      if (m.type === 'request') {
+        const open = tabs.get(id)?.state, r = history.sites[m.site];
+        if (open?.site === m.site && !open.contacts.length) await policy(id);
+        const here = open?.site === m.site ? open : null;
+        return { contacts: here?.contacts.length ? here.contacts : r?.contacts ?? [], links: here?.policyLinks ?? [], receivers: [...new Set([...(here?.sent ?? []), ...(r?.sent ?? [])].map((s) => s.company))] };
+      }
+    }
     const t = tabs.get(id);
     if (m.type === 'get') return t?.state ?? null;
     if (!t) return;
@@ -114,7 +159,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     } else if (m.type === 'press') s.presses = [...s.presses, m.at].slice(-50);
     else if (m.type === 'banner') s.bannerAt ??= m.at;
     else if (m.type === 'choice') { s.bannerAt ??= m.at; s.choices = [...s.choices, { choice: m.choice, at: m.at }].slice(-10); } else if (m.type === 'links') s.policyLinks = m.links.filter((l) => /^https?:/.test(l)).slice(0, 3);
-    else if (m.type === 'policy') { await policy(id); return s; } else if (m.type === 'reset') { tabs.set(id, { state: { ...newState(s.site, Date.now()), policyLinks: s.policyLinks, complete: false }, typed: [] }); recent.delete(id); badge(id); }
+    else if (m.type === 'policy') { await policy(id); return s; } else if (m.type === 'reset') { tabs.set(id, { state: { ...newState(s.site, Date.now()), policyLinks: s.policyLinks, contacts: s.contacts, baseline: s.baseline, complete: false }, typed: [], skip: t.skip }); recent.delete(id); badge(id); }
     save(id);
   })().then((x) => reply(x ?? null), () => reply(null));
   return true;

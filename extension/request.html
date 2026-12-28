@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DataMap: ask to delete my data</title><style id="css"></style><link rel="stylesheet" href="page.css"></head>
+<body><main>
+<h1>Ask <span id="site"></span> to delete my data</h1>
+<p>DataMap writes the request and you send it. What you fill in here is not stored. A company can refuse in some cases, for example when a law makes it keep your invoices.</p>
+<label for="to">Send to</label><input id="to" type="email" autocomplete="off"><p id="found" class="grey" role="status">Looking for a privacy contact…</p>
+<div class="two"><div><label for="name">Your name</label><input id="name" autocomplete="name"></div><div><label for="account">Your e-mail address on this site</label><input id="account" type="email" autocomplete="email"></div></div>
+<label for="law">Where you live</label><select id="law"></select>
+<label for="text">Your request</label><textarea id="text"></textarea>
+<div class="row"><a id="mail" class="button main">Open in my e-mail app</a><button id="copy">Copy text</button></div>
+<p class="grey">Send it from the address you use on the site, so that they can find your account. Do not send a copy of your ID unless they ask and you trust the address. This is a template, not legal advice.</p>
+</main><script type="module" src="request.js"></script></body>
+</html>

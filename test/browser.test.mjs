@@ -34,6 +34,11 @@ const PAGES = {
   'slowshop.test': { '/': `<title>Slow shop</title>${form}<script>document.querySelector('form').onsubmit=(e)=>{e.preventDefault();fetch('https://api.hubspot.com/form',{method:'POST',mode:'no-cors',body:new URLSearchParams({email:document.querySelector('[name=email]').value})})}</script>` },
 };
 
+PAGES['newshop.test'] = {
+  '/': `<title>New shop</title>${form}<a href="/privacy">Privacy policy</a><script>${track}load('https://www.google-analytics.com/g/collect?v=2');document.querySelector('[name=email]').onchange=(e)=>fetch('https://sslwidget.criteo.com/?e='+encodeURIComponent(e.target.value),{mode:'no-cors'})</script>`,
+  '/privacy': `<title>Privacy</title><h1>Privacy policy</h1><p>We use Google Analytics to count visitors on every page of this shop. Write to <a href="mailto:privacy@newshop.test">us</a>.</p><p>${PAD}</p>`,
+};
+
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'datamap-'));
 execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${dir}/k`, '-out', `${dir}/c`, '-days', '2', '-subj', '/CN=test'], { stdio: 'ignore' });
 const server = https.createServer({ key: fs.readFileSync(`${dir}/k`), cert: fs.readFileSync(`${dir}/c`) }, (q, r) => {
@@ -132,4 +137,55 @@ test('leaving the site or closing the tab forgets everything about it', async ()
   assert.ok(!(await has()).includes(MAIL));
   await page.close(); await new Promise((r) => setTimeout(r, 600));
   assert.equal(await has(), 'null');
+});
+
+test('history: off by default, then remembers, reports changes, compares, writes a request and forgets', async () => {
+  const disk = () => worker.evaluate(async () => (await chrome.storage.local.get(null)).history ?? null);
+  assert.equal(await disk(), null);
+  const h = await browser.newPage();
+  await h.setViewportSize({ width: 900, height: 1000 });
+  await h.goto(`chrome-extension://${id}/history.html`);
+  assert.match(await h.locator('#content').innerText(), /history is off, and nothing is stored/);
+  await h.locator('#on').check(); await h.waitForTimeout(600);
+  assert.deepEqual((await disk()).sites, {}); // sites opened before that are not added
+
+  const one = await open('newshop.test');
+  await one.page.locator('[name=email]').fill(MAIL); await one.page.locator('[name=email]').blur();
+  await one.sees(/sent to Criteo/);
+  await one.popup.locator('#policy').click(); await one.sees(/not found in the privacy policy/);
+  await one.page.waitForTimeout(600);
+
+  // The request finds the contact and the receiver. It is not stored.
+  const req = await browser.newPage();
+  await req.goto(`chrome-extension://${id}/request.html?site=newshop.test&tab=${one.tab}`);
+  await req.locator('#found', { hasText: 'Found in the privacy policy' }).waitFor();
+  assert.equal(await req.locator('#to').inputValue(), 'privacy@newshop.test');
+  await req.locator('#name').fill('Ann Lee'); await req.locator('#account').fill('ann.private@test.example');
+  assert.match(await req.locator('#text').inputValue(), /typed to: Criteo[\s\S]*Ann Lee$/);
+  assert.match(await req.locator('#mail').getAttribute('href'), /^mailto:privacy@newshop\.test\?subject=/);
+  await req.locator('#law').selectOption('gdpr'); assert.match(await req.locator('#text').inputValue(), /Article 17/);
+  await shot(req, 'request');
+  await one.page.close();
+
+  let saved = await disk();
+  assert.deepEqual(saved.sites['newshop.test'].tracking.sort(), ['Criteo', 'Google']);
+  assert.ok(!JSON.stringify(saved).includes('ann.') && !JSON.stringify(saved).includes('/privacy'));
+
+  PAGES['newshop.test']['/'] = PAGES['newshop.test']['/'].replaceAll("load('https://www.google", "load('https://connect.facebook.net/x.js');load('https://www.google");
+  PAGES['newshop.test']['/privacy'] = PAGES['newshop.test']['/privacy'].replace('<p>We explain', '<p>We now share your visits with advertising companies around the world. We explain');
+  const two = await open('newshop.test');
+  await two.sees(/1 tracking company not seen on your earlier visits/);
+  await two.popup.locator('#policy').click();
+  await two.sees(/The privacy policy has changed since you compared it/); assert.match(await two.text(), /We now share your visits with advertising/);
+  await two.popup.locator('#policy').click(); await two.sees(/The privacy policy has not changed/);
+  await shot(two.popup, 'news');
+
+  await open('goodshop.test'); await h.waitForTimeout(700); await h.reload();
+  const text = await h.locator('#content').innerText();
+  assert.match(text, /Criteo\s+e-mail address\s+newshop\.test/); assert.match(text, /tracking companies on goodshop\.test/);
+  await shot(h, 'history');
+  h.on('dialog', (d) => d.accept());
+  await h.locator('#all').click(); await h.locator('#content', { hasText: 'Nothing yet' }).waitFor();
+  await two.popup.locator('#policy').click(); await h.waitForTimeout(700);
+  assert.deepEqual((await disk()).sites, {}); // open tabs do not bring it back
 });

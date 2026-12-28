@@ -4,13 +4,16 @@ import { afterReject, beforeAnswer } from './state.js';
 
 export const LIMITS = 'DataMap shows what your browser sent while you were on this site. It cannot see what the site does with your data on its own servers, and some requests hide their contents. Finding nothing does not mean that a site is safe.';
 const many = (n, one, more) => `${n} ${n === 1 ? one : more}`;
-const list = (x) => (x.length > 6 ? `${x.slice(0, 6).join(', ')} and ${x.length - 6} more` : x.length > 1 ? `${x.slice(0, -1).join(', ')} and ${x.at(-1)}` : x[0] || '');
+const day = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+export const list = (x) => (x.length > 6 ? `${x.slice(0, 6).join(', ')} and ${x.length - 6} more` : x.length > 1 ? `${x.slice(0, -1).join(', ')} and ${x.at(-1)}` : x[0] || '');
 export const KIND = { email: 'your e-mail address', phone: 'your phone number', text: 'text you typed' };
 const HOW = { readable: '', encoded: ' It was encoded, which is easy to undo.', scrambled: ' It was scrambled into a code, which can still be used to recognise you.' };
 
 export const catsOf = (state, company) => Object.keys(state.companies[company] || {}).sort((a, b) => Object.keys(CATEGORIES).indexOf(a) - Object.keys(CATEGORIES).indexOf(b));
 export const purpose = (state, company) => catsOf(state, company).map((c) => CATEGORIES[c].name).join(', ');
 export const describe = (state, s) => `${KIND[s.kind][0].toUpperCase()}${KIND[s.kind].slice(1)} was sent to ${s.company} (${purpose(state, s.company) || CATEGORIES.unknown.name})${s.before ? ' before you pressed a button' : ''}.`;
+
+export const freshTrackers = (state) => (state.baseline ? Object.keys(state.companies).filter((c) => catsOf(state, c).some(isTracking) && !state.baseline.tracking.includes(c)) : []);
 
 export function findings(state) {
   const out = [], add = (level, title, detail = '') => out.push({ level, title, detail });
@@ -37,6 +40,13 @@ export function findings(state) {
     if (!reject.pages) add('grey', 'You rejected cookies. Reload the page to see whether tracking stops.');
     else if (!full.length && !limited.length) add('green', `After you rejected, no tracking companies were seen on ${many(reject.pages, 'page', 'pages')}.`);
   }
+
+  // What is new since earlier visits, if history is on.
+  const fresh = freshTrackers(state);
+  if (fresh.length) add('yellow', `${many(fresh.length, 'tracking company', 'tracking companies')} not seen on your earlier visits.`, `${list(fresh)}. Your last visit was on ${day(state.baseline.at)}. You may also have opened other pages this time.`);
+  const change = state.policy?.changed;
+  if (change?.added.length || change?.removed) add('yellow', `The privacy policy has changed since you compared it on ${day(change.since)}.`, change.added.length ? `${many(change.added.length, 'sentence is', 'sentences are')} new or different, such as: "${change.added[0]}"` : `${many(change.removed, 'sentence was', 'sentences were')} removed.`);
+  else if (change) add('grey', `The privacy policy has not changed since you compared it on ${day(change.since)}.`);
 
   const p = state.policy;
   if (p?.error) add('grey', 'The privacy policy could not be compared.', p.error);
