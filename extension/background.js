@@ -1,5 +1,6 @@
+import { known, offRules, rulesFor } from './lib/block.js';
 import { domainOf } from './lib/companies.js';
-import { describe, freshTrackers } from './lib/findings.js';
+import { describe, freshTrackers, used } from './lib/findings.js';
 import { baselineOf, merge, trim } from './lib/history.js';
 import { contactsIn } from './lib/letter.js';
 import { findIn, needlesFor, textsOf } from './lib/needles.js';
@@ -11,8 +12,12 @@ const tabs = new Map(); // tabId -> { state, typed: [{ kind, value, at, needles 
 const recent = new Map(); // tabId -> last requests to other companies, for a few seconds
 // Written to disk only when you switch the history on.
 let history = { on: false, sites: {} };
-const ready = Promise.all([chrome.storage.session.get(null), chrome.storage.local.get('history')]).then(([all, local]) => {
+let blocking = { companies: [], off: [] };
+let offNow = []; // the same for private windows, kept in memory only
+const ready = Promise.all([chrome.storage.session.get(null), chrome.storage.local.get(['history', 'blocking'])]).then(([all, local]) => {
   history = local.history ?? history;
+  blocking = local.blocking ?? blocking;
+  offNow = all.offNow ?? offNow;
   for (const [k, v] of Object.entries(all)) if (k.startsWith('tab')) tabs.set(Number(k.slice(3)), v); });
 
 const timers = new Map();
@@ -59,7 +64,7 @@ function check(id, req, typed) {
     const hit = findIn(req.texts, v.needles);
     if (!hit) continue;
     const x = { company: req.who.company, domain: req.who.domain, kind: v.kind, ...hit, at: req.at, before: !pressedBetween(t.state, v.at, req.at) };
-    if (addSent(t.state, x) && v.kind !== 'text') warn(id, t, x);
+    if (req.blocked) { if (!t.state.stopped.some((s) => s.company === x.company && s.kind === x.kind)) t.state.stopped.push({ company: x.company, kind: x.kind }); } else if (addSent(t.state, x) && v.kind !== 'text') warn(id, t, x);
   }
 }
 // The press of a button and the request can arrive in either order, so wait a moment before warning.
@@ -71,22 +76,51 @@ const warn = (id, t, x) => setTimeout(() => {
   save(id); badge(id);
 }, 250);
 
+const waiting = new Map(); // requestId -> request that has not left yet
+const EVERYTHING = { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] };
 chrome.webRequest.onBeforeRequest.addListener((d) => {
   if (d.tabId < 0 || d.type === 'main_frame' || (d.documentLifecycle && d.documentLifecycle === 'prerender')) return;
-  const body = bodyOf(d);
+  waiting.set(d.requestId, { tabId: d.tabId, frameId: d.frameId, initiator: d.initiator, url: d.url, timeStamp: d.timeStamp, body: bodyOf(d) });
+}, EVERYTHING, ['requestBody']);
+
+// Chrome announces a request before an extension blocks it. It counts once it is really sent.
+function settle(requestId, blocked) {
+  const d = waiting.get(requestId);
+  if (!d) return;
+  waiting.delete(requestId);
   ready.then(() => {
     const t = tabs.get(d.tabId);
     // A last request from the page before this one does not belong to this site.
     if (!t || (d.frameId === 0 && d.initiator?.startsWith('http') && domainOf(new URL(d.initiator).hostname) !== t.state.site)) return;
     const who = otherCompany(t.state, d.url);
     if (!who) return;
-    addRequest(t.state, who, d.timeStamp);
-    const req = { who: { company: who.company, domain: who.domain }, at: d.timeStamp, texts: textsOf(d.url.slice(0, 1e5), body) };
+    addRequest(t.state, who, d.timeStamp, blocked);
+    const req = { who: { company: who.company, domain: who.domain }, at: d.timeStamp, blocked, texts: textsOf(d.url.slice(0, 1e5), d.body) };
     check(d.tabId, req, t.typed);
     recent.set(d.tabId, [...(recent.get(d.tabId) || []).filter((r) => d.timeStamp - r.at < 5000), req].slice(-60));
     save(d.tabId); badge(d.tabId);
   });
-}, { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, ['requestBody']);
+}
+chrome.webRequest.onSendHeaders.addListener((d) => settle(d.requestId, false), EVERYTHING);
+chrome.webRequest.onResponseStarted.addListener((d) => settle(d.requestId, false), EVERYTHING);
+chrome.webRequest.onErrorOccurred.addListener((d) => { if (d.error === 'net::ERR_BLOCKED_BY_CLIENT') settle(d.requestId, true); else waiting.delete(d.requestId); }, EVERYTHING);
+
+async function applyBlocking() {
+  const old = await chrome.declarativeNetRequest.getDynamicRules();
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: old.map((r) => r.id), addRules: [...rulesFor(blocking.companies), ...offRules(blocking.off)] });
+  const now = await chrome.declarativeNetRequest.getSessionRules();
+  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: now.map((r) => r.id), addRules: offRules(offNow) });
+}
+// The company list can change with an update of DataMap.
+chrome.runtime.onInstalled.addListener(() => ready.then(applyBlocking));
+async function changeBlocking(next, nextOff = offNow) {
+  const before = [blocking, offNow];
+  [blocking, offNow] = [next, nextOff];
+  try { await applyBlocking(); } catch (e) { [blocking, offNow] = before; await applyBlocking().catch(() => {}); throw e; }
+  if (next !== before[0]) await chrome.storage.local.set({ blocking });
+  if (nextOff !== before[1]) await chrome.storage.session.set({ offNow });
+}
+const without = (list, x) => list.filter((y) => y !== x);
 
 // A new page counts once its answer arrives. Downloads and empty answers do not change the page.
 chrome.webRequest.onResponseStarted.addListener((d) => {
@@ -108,7 +142,7 @@ async function policy(id) {
     if (r.ok && /html|text\/plain/.test(r.headers.get('content-type') || '')) { const html = (await r.text()).slice(0, 5e6); raw += html.replaceAll('&#64;', '@'); texts.push(textOf(html)); }
   } catch { /* the message below covers it */ }
   const text = texts.join('\n');
-  t.state.policy = enough(text) ? { named: comparePolicy(text, Object.keys(t.state.companies)) }
+  t.state.policy = enough(text) ? { named: comparePolicy(text, used(t.state)) }
     : { error: links.length || page ? 'DataMap could not read enough of its text. Open the privacy policy in this tab, then compare again.' : 'DataMap found no link to a privacy policy on this page. Open it in this tab, then compare again.' };
   t.state.contacts = contactsIn(raw, t.state.site);
   if (t.state.policy.named && history.on && !t.skip) {
@@ -129,6 +163,15 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     const id = sender.tab && !sender.url?.startsWith(chrome.runtime.getURL('')) ? sender.tab.id : m.tabId;
     if (m.type === 'hello') { if (tabs.get(id)?.state.site !== domainOf(new URL(m.url).hostname)) visit(id, m.url, m.at, false); return; }
     if (!sender.tab || sender.url?.startsWith(chrome.runtime.getURL(''))) {
+      if (m.type === 'blocking') return blocking;
+      if (m.type === 'block') { await changeBlocking({ ...blocking, companies: [...new Set([...blocking.companies, ...m.companies.filter(known)])] }); return blocking; }
+      if (m.type === 'unblock') { await changeBlocking({ ...blocking, companies: without(blocking.companies, m.company) }); return blocking; }
+      if (m.type === 'blockHere') {
+        const secret = m.tabId > 0 && (await chrome.tabs.get(m.tabId).catch(() => null))?.incognito;
+        const change = (list) => (m.on ? without(list, m.site) : [...new Set([...list, m.site])]);
+        if (secret) await changeBlocking(blocking, change(offNow)); else await changeBlocking({ ...blocking, off: change(blocking.off) });
+        return blocking;
+      }
       if (m.type === 'history') return history;
       if (m.type === 'historyOn') {
         history.on = m.on === true;
@@ -146,7 +189,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       }
     }
     const t = tabs.get(id);
-    if (m.type === 'get') return t?.state ?? null;
+    if (m.type === 'get') return t ? { state: t.state, block: { companies: blocking.companies, off: [...blocking.off, ...offNow].includes(t.state.site) } } : null;
     if (!t) return;
     const s = t.state;
     if (m.type === 'typed') {

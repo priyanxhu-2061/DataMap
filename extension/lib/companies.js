@@ -167,6 +167,8 @@ for (const line of LIST.trim().split('\n')) {
   }
 }
 
+export const hostsOf = (company) => [...byHost].filter(([, x]) => x.company === company).map(([h, x]) => [h, x.cat]);
+
 export const domainOf = (host) => getDomain(host, { allowPrivateDomains: false }) || host;
 
 // The same address can serve different purposes, so for a few the path decides.

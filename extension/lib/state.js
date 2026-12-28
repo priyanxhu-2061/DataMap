@@ -2,7 +2,7 @@
 // no request contents are kept.
 import { domainOf, isTracking, lookup } from './companies.js';
 
-export const newState = (site, at) => ({ site, own: ownCompany(site), startedAt: at, pages: [at], complete: true, companies: {}, sent: [], presses: [], typed: false, bannerAt: null, choices: [], policyLinks: [], policy: null, contacts: [], baseline: null });
+export const newState = (site, at) => ({ site, own: ownCompany(site), startedAt: at, pages: [at], complete: true, companies: {}, blocked: {}, sent: [], stopped: [], presses: [], typed: false, bannerAt: null, choices: [], policyLinks: [], policy: null, contacts: [], baseline: null });
 function ownCompany(site) { const x = lookup(site); return x.cat === 'unknown' ? null : x.company; }
 
 // Returns the company if the request goes to somebody other than the site itself.
@@ -13,8 +13,9 @@ export function otherCompany(state, url) {
   return x.company === state.own ? null : { ...x, domain: domainOf(u.hostname), url: u };
 }
 
-export function addRequest(state, who, at) {
-  const c = (state.companies[who.company] ??= {});
+// blocked: DataMap or another extension stopped the request before it left the browser.
+export function addRequest(state, who, at, blocked = false) {
+  const c = ((blocked ? state.blocked : state.companies)[who.company] ??= {});
   const s = (c[who.cat] ??= { domains: [], count: 0, seen: [] });
   s.count++;
   if (!s.domains.includes(who.domain) && s.domains.length < 10) s.domains.push(who.domain);
@@ -33,18 +34,18 @@ export function addSent(state, x) {
 export const pressedBetween = (state, typedAt, at) => state.presses.some((p) => p >= typedAt && p <= at + 30);
 
 const GRACE = 2000; // requests that were already on their way when the button was clicked
-export function trackers(state, test) {
+export function trackers(state, test, from = state.companies) {
   const out = new Map();
-  for (const [company, cats] of Object.entries(state.companies)) for (const [cat, s] of Object.entries(cats)) {
+  for (const [company, cats] of Object.entries(from)) for (const [cat, s] of Object.entries(cats)) {
     if (!isTracking(cat)) continue;
     const hits = s.seen.filter(([t]) => test(t));
     if (hits.length) out.set(company, (out.get(company) ?? true) && hits.every(([, limited]) => limited));
   }
   return out; // company -> true if every request said "no consent"
 }
-export const beforeAnswer = (state) => (state.bannerAt === null ? new Map() : trackers(state, (t) => t < (state.choices[0]?.at ?? Infinity)));
+export const beforeAnswer = (state, from) => (state.bannerAt === null ? new Map() : trackers(state, (t) => t < (state.choices[0]?.at ?? Infinity), from));
 export function afterReject(state) {
   const last = state.choices.at(-1);
   if (last?.choice !== 'reject') return null;
-  return { pages: state.pages.filter((p) => p > last.at).length, found: trackers(state, (t) => t > last.at + GRACE) };
+  return { pages: state.pages.filter((p) => p > last.at).length, found: trackers(state, (t) => t > last.at + GRACE), tried: trackers(state, (t) => t > last.at + GRACE, state.blocked) };
 }

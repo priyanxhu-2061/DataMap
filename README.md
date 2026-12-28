@@ -11,6 +11,7 @@ A browser extension that shows which companies a website shares your data with, 
 - **History:** which sites sent your details, and to whom. It is off until you switch it on.
 - **Changes:** new tracking companies since your earlier visits, and what is new in a privacy policy since you last compared it. Needs the history.
 - **Compare:** two sites from your history, side by side.
+- **Blocking:** stop a company on all sites, with a switch to leave out a site that needs it.
 - **Deletion request:** finds the privacy contact and writes "please delete my data" for you. You check it and send it yourself.
 
 ## Install
@@ -28,6 +29,16 @@ Open a website and press the DataMap button. The number on it is how many other 
 
 To test the "Reject" button, click it on the site and then press "Reload page" in DataMap.
 
+To block a company, open it in the list and press "Block", or block all hidden tracking companies of a site at once. If something on a site stops working, switch blocking off for that site in the same place.
+
+## Blocking
+
+- Nothing is blocked until you choose a company. Chrome then does the blocking, with rules that DataMap gives it.
+- Only the tracking services of a company are blocked. Google's fonts, maps, videos, sign-in and "I am not a robot" keep working. Google Tag Manager is not blocked either, because many sites need it to work.
+- A blocked company's own website keeps working. Because of that, its services can still load inside its own embedded parts, such as ads in a YouTube video on another site.
+- DataMap still shows what the site tried. A site does not look better because you blocked something.
+- Tracking behind the site's own address cannot be blocked, and companies that are not in the list have to be blocked one by one. A full ad blocker stops more.
+
 ## Your own data
 
 - Everything is checked on your computer. DataMap has no server.
@@ -35,6 +46,7 @@ To test the "Reject" button, click it on the site and then press "Reload page" i
 - To recognise your details in a request, it keeps what you type in e-mail, phone and longer text fields in memory. This is never written to disk, and it goes when you leave the site or close the tab.
 - It does not read passwords, card numbers or one-time codes. It recognises these fields by their type and name, so a badly labelled field can slip through.
 - The history is a list of websites you visited, so it is off by default. It holds the names of sites and companies, their privacy contact, dates and the kind of detail ("e-mail"), and short codes made from sentences of privacy policies. It does not hold what you typed or which pages you opened. It stays in your browser, skips private windows, and can be deleted at any time.
+- The companies you block, and the sites you leave out, are stored in your browser, also when the history is off. Sites that you leave out in a private window are forgotten when you close Chrome.
 - What you fill in for a deletion request is not stored or sent by DataMap.
 - It makes a request of its own only when you press "Compare with privacy policy" or "Ask to delete my data". It then opens that policy, without your cookies.
 

@@ -1,6 +1,6 @@
 // What is remembered about a site between visits, if you switch it on. It holds names of companies
 // and kinds of details ("e-mail"), never the details themselves or addresses of pages.
-import { catsOf } from './findings.js';
+import { catsOf, used } from './findings.js';
 import { isTracking } from './companies.js';
 import { afterReject, beforeAnswer } from './state.js';
 
@@ -14,15 +14,17 @@ export function merge(old, state, now) {
   const r = structuredClone(old ?? { site: state.site, first: state.startedAt, visits: 0, starts: [], companies: {}, tracking: [], sent: [], before: [], reject: null });
   if (!r.starts.includes(state.startedAt)) { r.visits++; r.starts = [...r.starts, state.startedAt].slice(-20); }
   r.last = Math.max(r.last ?? 0, now);
-  for (const c of Object.keys(state.companies)) r.companies[c] = union(r.companies[c], catsOf(state, c));
+  for (const c of used(state)) r.companies[c] = union(r.companies[c], catsOf(state, c));
   r.tracking = Object.keys(r.companies).filter((c) => r.companies[c].some(isTracking));
   for (const s of state.sent) {
     const e = r.sent.find((x) => x.company === s.company && x.kind === s.kind);
     if (e) { e.before ||= s.before; e.last = Math.max(e.last, s.at); } else r.sent.push({ company: s.company, kind: s.kind, before: s.before, last: s.at });
   }
-  r.before = union(r.before, full(beforeAnswer(state)));
+  // What the site tried counts too. Otherwise blocking would make it look better than it is.
+  r.before = union(r.before, [...full(beforeAnswer(state)), ...full(beforeAnswer(state, state.blocked))]);
   const rejected = afterReject(state);
-  if (rejected && (full(rejected.found).length || rejected.pages)) r.reject = full(rejected.found).length ? 'continues' : rejected.found.size ? 'limited' : 'stopped';
+  const still = rejected && [...full(rejected.found), ...full(rejected.tried)].length;
+  if (rejected && (still || rejected.pages)) r.reject = still ? 'continues' : rejected.found.size || rejected.tried.size ? 'limited' : 'stopped';
   if (state.policy?.named) r.missing = Object.entries(state.policy.named).filter(([c, named]) => !named && r.tracking.includes(c)).map(([c]) => c);
   if (state.contacts?.length) r.contacts = state.contacts;
   return r;
