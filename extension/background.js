@@ -10,11 +10,14 @@ import { addRequest, addSent, newState, otherCompany, pressedBetween } from './l
 // This lives in memory (storage.session is never written to disk) and goes when the tab closes.
 const tabs = new Map(); // tabId -> { state, typed: [{ kind, value, at, needles }] }
 const recent = new Map(); // tabId -> last requests to other companies, for a few seconds
+// Nothing is read before you agree on the welcome page. null: not known yet.
+let on = null;
 // Written to disk only when you switch the history on.
 let history = { on: false, sites: {} };
 let blocking = { companies: [], off: [] };
 let offNow = []; // the same for private windows, kept in memory only
-const ready = Promise.all([chrome.storage.session.get(null), chrome.storage.local.get(['history', 'blocking'])]).then(([all, local]) => {
+const ready = Promise.all([chrome.storage.session.get(null), chrome.storage.local.get(['on', 'history', 'blocking'])]).then(([all, local]) => {
+  on = local.on === true;
   history = local.history ?? history;
   blocking = local.blocking ?? blocking;
   offNow = all.offNow ?? offNow;
@@ -45,7 +48,7 @@ function badge(id) {
 
 // complete: DataMap saw the page load from its first request on.
 function visit(id, url, at, complete) {
-  if (!/^https?:/.test(url)) return;
+  if (!on || !/^https?:/.test(url)) return;
   const site = domainOf(new URL(url).hostname), t = tabs.get(id);
   if (t?.state.site === site) { t.state.pages = [...t.state.pages, at].slice(-50); t.state.complete ||= complete; if (t.skip === 'until next page') t.skip = false; } else { tabs.set(id, { state: { ...newState(site, at), complete, baseline: history.on ? baselineOf(history.sites[site]) : null }, typed: [] }); recent.delete(id); }
   save(id);
@@ -79,7 +82,7 @@ const warn = (id, t, x) => setTimeout(() => {
 const waiting = new Map(); // requestId -> request that has not left yet
 const EVERYTHING = { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] };
 chrome.webRequest.onBeforeRequest.addListener((d) => {
-  if (d.tabId < 0 || d.type === 'main_frame' || (d.documentLifecycle && d.documentLifecycle === 'prerender')) return;
+  if (on === false || d.tabId < 0 || d.type === 'main_frame' || (d.documentLifecycle && d.documentLifecycle === 'prerender')) return;
   waiting.set(d.requestId, { tabId: d.tabId, frameId: d.frameId, initiator: d.initiator, url: d.url, timeStamp: d.timeStamp, body: bodyOf(d) });
 }, EVERYTHING, ['requestBody']);
 
@@ -89,6 +92,7 @@ function settle(requestId, blocked) {
   if (!d) return;
   waiting.delete(requestId);
   ready.then(() => {
+    if (!on) return;
     const t = tabs.get(d.tabId);
     // A last request from the page before this one does not belong to this site.
     if (!t || (d.frameId === 0 && d.initiator?.startsWith('http') && domainOf(new URL(d.initiator).hostname) !== t.state.site)) return;
@@ -107,12 +111,28 @@ chrome.webRequest.onErrorOccurred.addListener((d) => { if (d.error === 'net::ERR
 
 async function applyBlocking() {
   const old = await chrome.declarativeNetRequest.getDynamicRules();
-  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: old.map((r) => r.id), addRules: [...rulesFor(blocking.companies), ...offRules(blocking.off)] });
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: old.map((r) => r.id), addRules: on ? [...rulesFor(blocking.companies), ...offRules(blocking.off)] : [] });
   const now = await chrome.declarativeNetRequest.getSessionRules();
-  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: now.map((r) => r.id), addRules: offRules(offNow) });
+  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: now.map((r) => r.id), addRules: on ? offRules(offNow) : [] });
 }
 // The company list can change with an update of DataMap.
-chrome.runtime.onInstalled.addListener(() => ready.then(applyBlocking));
+chrome.runtime.onInstalled.addListener(async () => {
+  await ready; await applyBlocking();
+  // Asked once. Whoever says "Not now" is not asked again with every update.
+  if ((await chrome.storage.local.get('on')).on === undefined) chrome.tabs.create({ url: 'welcome.html' });
+});
+async function power(next) {
+  on = next;
+  await chrome.storage.local.set({ on });
+  if (!on) {
+    const open = [...tabs.keys()];
+    for (const t of timers.values()) clearTimeout(t);
+    timers.clear(); tabs.clear(); recent.clear(); waiting.clear();
+    await chrome.storage.session.remove(open.map((id) => `tab${id}`));
+    open.forEach(badge);
+  }
+  await applyBlocking();
+}
 async function changeBlocking(next, nextOff = offNow) {
   const before = [blocking, offNow];
   [blocking, offNow] = [next, nextOff];
@@ -161,8 +181,10 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   (async () => {
     await ready;
     const id = sender.tab && !sender.url?.startsWith(chrome.runtime.getURL('')) ? sender.tab.id : m.tabId;
+    if (!on && m.type === 'get') return { off: true };
     if (m.type === 'hello') { if (tabs.get(id)?.state.site !== domainOf(new URL(m.url).hostname)) visit(id, m.url, m.at, false); return; }
     if (!sender.tab || sender.url?.startsWith(chrome.runtime.getURL(''))) {
+      if (m.type === 'power') { if (typeof m.on === 'boolean') await power(m.on); return on; }
       if (m.type === 'blocking') return blocking;
       if (m.type === 'block') { await changeBlocking({ ...blocking, companies: [...new Set([...blocking.companies, ...m.companies.filter(known)])] }); return blocking; }
       if (m.type === 'unblock') { await changeBlocking({ ...blocking, companies: without(blocking.companies, m.company) }); return blocking; }
@@ -188,6 +210,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         return { contacts: here?.contacts.length ? here.contacts : r?.contacts ?? [], links: here?.policyLinks ?? [], receivers: [...new Set([...(here?.sent ?? []), ...(r?.sent ?? [])].map((s) => s.company))] };
       }
     }
+    if (!on) return;
     const t = tabs.get(id);
     if (m.type === 'get') return t ? { state: t.state, block: { companies: blocking.companies, off: [...blocking.off, ...offNow].includes(t.state.site) } } : null;
     if (!t) return;

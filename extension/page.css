@@ -1,4 +1,4 @@
-main{max-width:760px;margin:0 auto;padding:32px 20px 64px}h1{font-size:26px;margin:0 0 6px}h2{font-size:19px;margin:36px 0 8px}p{max-width:62ch}
+main{max-width:760px;margin:0 auto;padding:32px 20px 64px}h1{font-size:26px;margin:0 0 6px}h2{font-size:19px;margin:36px 0 8px}p,li{max-width:62ch}li{margin:6px 0}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:8px 10px 8px 0;border-top:1px solid #dcdfd9;overflow-wrap:anywhere}thead th{border-top:0;font-size:12px;color:#5b6560}
 button,.button{font:inherit;padding:6px 10px;border:1px solid #1f4d3f;border-radius:6px;background:#fff;color:#1f4d3f;cursor:pointer;text-decoration:none;display:inline-block}.main{background:#1f4d3f;color:#fff}.danger{border-color:#b3261e;color:#b3261e}
 label{display:block;margin:12px 0 4px;font-weight:600}input:not([type=checkbox]),select,textarea{font:inherit;width:100%;box-sizing:border-box;padding:8px;border:1px solid #8b948f;border-radius:6px;background:#fff;color:inherit}textarea{min-height:340px}

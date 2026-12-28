@@ -1,9 +1,17 @@
 // Runs in every page. It tells DataMap what you typed, when you pressed a button and how you
-// answered the cookie question. Passwords, card numbers and codes are never read.
-(() => {
+// answered the cookie question. It leaves out fields for passwords, card numbers and codes.
+// It does nothing before you agree on the welcome page.
+(async () => {
+  const began = Date.now();
+  let on = false;
+  try {
+    chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.on) on = c.on.newValue === true; });
+    on = (await chrome.storage.local.get('on')).on === true;
+  } catch { return; }
+  if (!on) return;
   const top = window === window.top;
-  const send = (m) => { try { chrome.runtime.sendMessage({ ...m, at: m.at ?? Date.now() }).catch(() => {}); } catch { /* DataMap was updated or removed */ } };
-  if (top) send({ type: 'hello', url: location.href });
+  const send = (m) => { if (on) try { chrome.runtime.sendMessage({ ...m, at: m.at ?? Date.now() }).catch(() => {}); } catch { /* DataMap was updated or removed */ } };
+  if (top) send({ type: 'hello', url: location.href, at: began });
 
   // What you type
   const SECRET = /pass|pwd|card|cvv|cvc|ccnum|otp|one-time|iban|ssn|aadhaar|\bpin\b|secret/i;
@@ -20,7 +28,7 @@
   }
   const typed = (e) => {
     const el = e.composedPath()[0];
-    if (!e.isTrusted || !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+    if (!on || !e.isTrusted || !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
     if (el instanceof HTMLInputElement && !['text', 'email', 'tel', 'search', 'url', ''].includes(el.type)) return;
     const value = el.value.trim(), kind = kindOf(el, value);
     if (kind) send({ type: 'typed', kind, value });
@@ -74,7 +82,7 @@
   }
 
   let timer = null;
-  const scan = () => { timer = null; look(); if (top) links(); };
+  const scan = () => { timer = null; if (!on) return; look(); if (top) links(); };
   const soon = () => { timer ??= setTimeout(scan, 400); };
   const start = () => { scan(); new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden', 'open'] }); };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start, { once: true }); else start();

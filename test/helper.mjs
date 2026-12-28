@@ -17,7 +17,7 @@ export const banner = `<div id="cookie-bar" style="position:fixed;bottom:0;left:
 export const form = `<form action="/thanks" method="post"><input name="email" type="email"><input name="pw" type="password"><input name="card" autocomplete="cc-number"><button>Send</button></form>`;
 export const track = `const load=(u)=>{const s=document.createElement('script');s.src=u;document.head.append(s)};const trackers=()=>{load('https://www.google-analytics.com/g/collect?v=2');load('https://connect.facebook.net/en/fbevents.js')};`;
 
-export async function start(test, PAGES) {
+export async function start(test, PAGES, agree = true) {
   PAGES['warm-up.test'] = { '/': '<title>Warm up</title>' };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'datamap-'));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${dir}/k`, '-out', `${dir}/c`, '-days', '2', '-subj', '/CN=test'], { stdio: 'ignore' });
@@ -43,8 +43,13 @@ export async function start(test, PAGES) {
   let worker;
   while (!(worker = browser.serviceWorkers().find(mine))) await new Promise((ok) => setTimeout(ok, 100));
   const id = new URL(worker.url()).host;
+  if (agree) {
+    const p = await browser.newPage();
+    await p.goto(`chrome-extension://${id}/welcome.html`);
+    await p.locator('#yes').click(); await p.locator('#off').waitFor(); await p.close();
+  }
   // Chrome starts to pass on requests a moment after the extension is installed.
-  { const p = await browser.newPage(); for (let i = 0; i < 20; i++) { await p.goto('https://warm-up.test/'); if (await worker.evaluate(async () => Object.values(await chrome.storage.session.get(null)).some((t) => t.state?.complete))) break; await p.waitForTimeout(400); } await p.close(); }
+  if (agree) { const p = await browser.newPage(); for (let i = 0; i < 20; i++) { await p.goto('https://warm-up.test/'); if (await worker.evaluate(async () => Object.values(await chrome.storage.session.get(null)).some((t) => t.state?.complete))) break; await p.waitForTimeout(400); } await p.close(); }
   test.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
   async function open(site) {

@@ -49,9 +49,9 @@ test('a site that behaves badly', async () => {
   const html = fs.readFileSync(await file.path(), 'utf8');
   assert.match(html, /Criteo/); assert.ok(!html.includes(MAIL) && !html.includes('hunter2'));
   await shot(popup, 'bad');
-  // Passwords never reach DataMap's memory, and nothing at all is written to disk.
+  // Passwords never reach DataMap's memory, and only your agreement is written to disk.
   const [mem, disk] = await worker.evaluate(async () => [JSON.stringify(await chrome.storage.session.get(null)), JSON.stringify(await chrome.storage.local.get(null))]);
-  assert.ok(!mem.includes('hunter2')); assert.equal(disk, '{}');
+  assert.ok(!mem.includes('hunter2')); assert.equal(disk, '{"on":true}');
 });
 
 test('a site that behaves well raises no alarm', async () => {

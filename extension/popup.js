@@ -5,20 +5,20 @@ $('css').textContent = CSS;
 // ?tab= opens the same view in a normal tab.
 const tabId = Number(new URLSearchParams(location.search).get('tab')) || (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id;
 const ask = (type) => chrome.runtime.sendMessage({ type, tabId });
-let state, block, shown = '';
+let state, block, off, shown = '';
 
 function show() {
   $('nav').hidden = !state;
   $('always').hidden = Boolean(state);
   $('site').textContent = state?.site ?? '';
-  const html = state ? body(state, block) : '<p>Open a website, or reload this page, to see its map. DataMap cannot look at browser pages.</p>';
+  const html = state ? body(state, block) : off ? '<p><b>DataMap is off.</b> It reads nothing until you switch it on.</p><p><a href="welcome.html" target="_blank">See what it reads, and switch it on</a></p>' : '<p>Open a website, or reload this page, to see its map. DataMap cannot look at browser pages.</p>';
   if (html === shown) return;
   shown = html;
   const open = new Set([...document.querySelectorAll('details[open] summary')].map((s) => s.textContent));
   $('body').innerHTML = html; // all values are escaped in render.js
   for (const s of document.querySelectorAll('summary')) if (open.has(s.textContent)) s.parentElement.open = true;
 }
-const refresh = async () => { const r = await ask('get'); state = r?.state; block = r?.block; show(); };
+const refresh = async () => { const r = await ask('get'); state = r?.state; block = r?.block; off = r?.off; show(); };
 async function change(m) {
   $('changed').hidden = true;
   const ok = await chrome.runtime.sendMessage({ tabId, ...m });

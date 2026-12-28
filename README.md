@@ -21,7 +21,8 @@ DataMap is not in the Chrome Web Store yet. It works in Chrome, and should also 
 1. Download this project as a ZIP and unpack it.
 2. Open `chrome://extensions` and switch on "Developer mode".
 3. Press "Load unpacked" and choose the `extension` folder.
-4. Pin DataMap to the toolbar, and reload the pages that were already open.
+4. Read the welcome page and switch DataMap on.
+5. Pin DataMap to the toolbar, and reload the pages that were already open.
 
 ## Use
 
@@ -41,6 +42,7 @@ To block a company, open it in the list and press "Block", or block all hidden t
 
 ## Your own data
 
+- It reads nothing before you agree on the welcome page, and you can switch it off there again.
 - Everything is checked on your computer. DataMap has no server.
 - It asks for access to all websites, because it has to see what a page sends.
 - To recognise your details in a request, it keeps what you type in e-mail, phone and longer text fields in memory. This is never written to disk, and it goes when you leave the site or close the tab.
@@ -49,6 +51,8 @@ To block a company, open it in the list and press "Block", or block all hidden t
 - The companies you block, and the sites you leave out, are stored in your browser, also when the history is off. Sites that you leave out in a private window are forgotten when you close Chrome.
 - What you fill in for a deletion request is not stored or sent by DataMap.
 - It makes a request of its own only when you press "Compare with privacy policy" or "Ask to delete my data". It then opens that policy, without your cookies.
+
+The [privacy policy](PRIVACY.md) has the details.
 
 ## What it cannot see
 
